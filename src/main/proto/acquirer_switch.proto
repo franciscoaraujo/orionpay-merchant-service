@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package orionpay.merchant.grpc.acquiringswitch.v1;
+
+option java_package = "com.orionpay.merchant.grpc.acquirerswitch.v1";
+option java_multiple_files = true;
+
+// O serviço que o Switch irá expor
+service AcquiringSwitchService {
+  // O método de autorização que o cliente Java chama
+  rpc AuthorizeTransaction(AuthorizeRequest) returns (AuthorizeResponse);
+  // Estorno da venda (FIN-17): o switch envia 0400 com os dados da venda original (DE 90) e devolve o 0410
+  rpc RefundTransaction(RefundRequest) returns (RefundResponse);
+}
+
+// A mensagem de requisição, baseada no log do cliente Java
+message AuthorizeRequest {
+  string id = 1;
+  string merchant_id = 2;
+  string terminal_id = 3;
+  string amount = 4;
+  int32 currency_code = 5;
+  string pin_block_terminal = 6;
+  string pan_masked = 7;
+  string pan = 8;
+  // SIM-01: dados que a rede usa na autorização (0100). Mesmos números no switch (src/grpc/acquirer.proto).
+  string entry_mode = 9;          // modo de entrada no terminal: CONTACTLESS, CONTACTLESS_PIN, CHIP, CHIP_PIN, MAGSTRIPE, MANUAL
+  string card_expiry = 10;        // validade do cartão YYMM (DE 14)
+  string product_type = 11;       // DEBIT, CREDIT_A_VISTA ou CREDIT_PARCELADO (DE 3: conta débito ou crédito)
+  string mcc = 12;                // Merchant Category Code (DE 18)
+  string merchant_document = 13;  // CNPJ do lojista: Card Acceptor ID (DE 42)
+  string merchant_name = 14;      // nome do estabelecimento (DE 43)
+  string merchant_city = 15;      // cidade do estabelecimento (DE 43)
+  string emv_cryptogram = 16;     // chip: ARQC (tag 9F26), hex
+  string emv_atc = 17;            // chip: ATC (tag 9F36), hex
+  string emv_iad = 18;            // chip: Issuer Application Data (tag 9F10), hex
+  string emv_aip = 19;            // chip: Application Interchange Profile (tag 82), hex
+  int32 installments = 20;        // parcelas (1 à vista)
+}
+
+// Resposta da autorização.
+// DB-05: o switch já gera o NSU (switch.transactions.nsu_adquirer / nsu_bandeira) e precisa devolvê-lo
+// aqui, junto com o código de autorização. Venda aprovada ("00") sem nsu_acquirer ou authorization_code
+// é RECUSADA pelo merchant-service. O switch precisa enviar esses campos ANTES do deploy deste serviço.
+message AuthorizeResponse {
+  string transaction_id = 1;
+  string status_code = 2; // Ex: "00" para Aprovado, "51" para Saldo Insuficiente
+  string description = 3;
+  string nsu_acquirer = 4; // NSU da adquirente (até 12 caracteres)
+  string nsu_brand = 5;    // NSU da bandeira (até 12 caracteres)
+  string authorization_code = 6; // Código de autorização do emissor
+}
+
+// Estorno de uma venda aprovada. O merchant-service não guarda o PAN: a rede acha a venda pelos dados originais.
+message RefundRequest {
+  string id = 1;                          // id da venda no merchant-service
+  string merchant_id = 2;
+  string terminal_id = 3;                 // terminal da venda (DE 41)
+  string amount = 4;                      // valor da venda, ex.: "258.40" (estorno total)
+  int32 currency_code = 5;                // 986 = BRL
+  string original_nsu_acquirer = 6;       // STAN da venda (DE 11 do 0200), vai no DE 90
+  string original_rrn = 7;                // RRN da venda (DE 37), quando houver
+  string original_authorization_code = 8; // código de autorização da venda (DE 38)
+  string reason = 9;                      // motivo informado pelo lojista
+}
+
+message RefundResponse {
+  string transaction_id = 1;  // id do estorno no switch
+  string status_code = 2;     // "00" estornado; "25" venda não encontrada na rede; "91" sem resposta da rede
+  string description = 3;
+  string nsu_acquirer = 4;    // STAN do próprio estorno (DE 11 do 0400)
+}
